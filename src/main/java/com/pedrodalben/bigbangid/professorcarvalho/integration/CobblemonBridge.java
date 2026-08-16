@@ -5,11 +5,16 @@ import com.google.gson.JsonObject;
 import com.cobblemon.mod.common.Cobblemon;
 import com.cobblemon.mod.common.api.pokedex.PokedexEntryProgress;
 import com.cobblemon.mod.common.api.pokedex.PokedexManager;
+import com.cobblemon.mod.common.api.pokemon.PokemonSpecies;
 import com.cobblemon.mod.common.pokemon.Pokemon;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class CobblemonBridge implements CobblemonProfileBridge {
     public boolean available() { return Cobblemon.INSTANCE != null && Cobblemon.INSTANCE.getStorage() != null; }
+    public int pokedexTotal() {
+        try { return PokemonSpecies.getImplemented().size(); }
+        catch (Throwable ignored) { return 0; }
+    }
 
     public JsonObject collect(ServerPlayer player) {
         JsonObject result = new JsonObject();
@@ -34,7 +39,7 @@ public final class CobblemonBridge implements CobblemonProfileBridge {
                 if (record.getKnowledge().compareTo(PokedexEntryProgress.ENCOUNTERED) >= 0) seen++;
                 if (record.getKnowledge().compareTo(PokedexEntryProgress.CAUGHT) >= 0) caught++;
             }
-            JsonObject progress = new JsonObject(); progress.addProperty("available", true); progress.addProperty("seen", seen); progress.addProperty("caught", caught); result.add("pokedex", progress);
+            JsonObject progress = new JsonObject(); progress.addProperty("available", true); progress.addProperty("seen", seen); progress.addProperty("caught", caught); progress.addProperty("total", PokemonSpecies.getImplemented().size()); result.add("pokedex", progress);
         }
         return result;
     }
