@@ -12,6 +12,10 @@ import com.pedrodalben.bigbangid.professorcarvalho.integration.CobblemonProfileB
 import com.pedrodalben.bigbangid.professorcarvalho.integration.EssentialsProfileBridge;
 import com.pedrodalben.bigbangid.professorcarvalho.integration.NoopEssentialsBridge;
 import com.pedrodalben.bigbangid.professorcarvalho.integration.NoopCobblemonBridge;
+import com.pedrodalben.bigbangid.professorcarvalho.professor.hud.HudPreference;
+import com.pedrodalben.bigbangid.professorcarvalho.professor.hud.HudMode;
+import com.pedrodalben.bigbangid.professorcarvalho.professor.hud.HudProfile;
+import com.pedrodalben.bigbangid.professorcarvalho.professor.hud.ProfessorHudService;
 import com.pedrodalben.bigbangid.professorcarvalho.profile.PlayerProfileCollector;
 import com.pedrodalben.bigbangid.professorcarvalho.spool.FileEventSpool;
 import com.pedrodalben.bigbangid.professorcarvalho.spool.RetryPolicy;
@@ -33,6 +37,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class GatewayRuntime {
     private final GatewayConfigLoader configLoader = new GatewayConfigLoader();
@@ -43,6 +48,12 @@ public final class GatewayRuntime {
     private final Map<UUID, JsonObject> profiles = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastProfileRequests = new ConcurrentHashMap<>();
     private final Set<UUID> profileInFlight = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, HudProfile> hudProfiles = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> hudProfileFetched = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> hudProfileLastAttempt = new ConcurrentHashMap<>();
+    private final Set<UUID> hudProfileInFlight = ConcurrentHashMap.newKeySet();
+    private final AtomicLong hudProfileCacheHits = new AtomicLong();
+    private final AtomicLong hudProfileCacheMisses = new AtomicLong();
     private volatile GatewayConfigLoader.LoadedConfig loaded;
     private volatile GatewayClient client;
     private volatile FileEventSpool spool;
@@ -50,6 +61,8 @@ public final class GatewayRuntime {
     private volatile SpoolProcessor processor;
     private volatile PlayerProfileCollector collector;
     private volatile CobblemonEventBridge cobblemonEventBridge;
+    private volatile CobblemonProfileBridge cobblemonProfileBridge;
+    private volatile ProfessorHudService hud;
     private volatile MinecraftServer server;
     private volatile String status = "DESLIGADO";
     private volatile long startedAt;
@@ -65,9 +78,13 @@ public final class GatewayRuntime {
             loaded = configLoader.load();
             cache = new LinkedPlayerCache(loaded.root());
             spool = new FileEventSpool(loaded.root(), loaded.config().spool);
-            collector = new PlayerProfileCollector(loadEssentialsBridge(), loadCobblemonBridge(), profileExecutor, modVersion());
+            cobblemonProfileBridge = loadCobblemonBridge();
+            collector = new PlayerProfileCollector(loadEssentialsBridge(), cobblemonProfileBridge, profileExecutor, modVersion());
+            hud = new ProfessorHudService(loaded.root(), loaded.config().hud, cobblemonProfileBridge.pokedexTotal());
+            hud.initialize();
             cobblemonEventBridge = new CobblemonEventBridge(this::sendEvent, loaded.config().serverId);
             cobblemonEventBridge.register();
+            scheduler.scheduleWithFixedDelay(this::periodicHudProfiles, 5, 5, TimeUnit.SECONDS);
             if (!loaded.valid()) {
                 status = loaded.config().enabled ? "DEGRADED" : "DESABILITADO";
                 BigBangIdProfessorGatewayMod.LOGGER.warn("Gateway degradado: {}", loaded.errors());
@@ -148,6 +165,7 @@ public final class GatewayRuntime {
                     JsonObject json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
                     if (json.has("accepted") && json.get("accepted").getAsBoolean()) {
                         profiles.put(playerUuid, payload);
+                        refreshHudProfile(playerUuid, true);
                         try { currentCache.markSynced(playerUuid); } catch (java.io.IOException ignored) { }
                         if (notify) server.execute(() -> player.sendSystemMessage(Component.literal("✅ Ficha atualizada! Use /perfil no Discord para consultar seus dados.")));
                     } else if ("IDENTITY_NOT_LINKED".equals(json.has("code") ? json.get("code").getAsString() : "")) {
@@ -161,14 +179,28 @@ public final class GatewayRuntime {
 
     public void playerJoin(ServerPlayer player) {
         if (loaded != null) sendEvent(GatewayEvent.create("player.session.started", config().serverId, playerPayload(player)), "NORMAL");
+        if (hud != null) hud.playerJoin(player);
         if (loaded != null && config().profiles.syncOnJoin && cache != null && cache.contains(player.getUUID())) {
             scheduler.schedule(() -> server.execute(() -> syncProfile(player)), 5, TimeUnit.SECONDS);
         }
+        scheduler.schedule(() -> refreshHudProfile(player.getUUID(), false), 2, TimeUnit.SECONDS);
     }
 
     public void playerLeave(ServerPlayer player) {
+        if (hud != null) hud.playerLeave(player);
+        hudProfiles.remove(player.getUUID());
+        hudProfileFetched.remove(player.getUUID());
+        hudProfileLastAttempt.remove(player.getUUID());
         if (loaded != null && config().profiles.syncOnLeave && cache != null && cache.contains(player.getUUID())) syncProfile(player, false);
         if (loaded != null) sendEvent(GatewayEvent.create("player.session.ended", config().serverId, playerPayload(player)), "HIGH");
+    }
+
+    private void periodicHudProfiles() {
+        if (server == null || loaded == null || client == null || cache == null) return;
+        server.execute(() -> {
+            for (ServerPlayer player : server.getPlayerList().getPlayers())
+                if (cache.contains(player.getUUID())) refreshHudProfile(player.getUUID(), false);
+        });
     }
 
     private void periodicProfiles() {
@@ -186,7 +218,46 @@ public final class GatewayRuntime {
     public GatewayConfig config() { return loaded == null ? new GatewayConfig() : loaded.config(); }
     public void retry() { if (processor != null) scheduler.execute(processor::process); }
     public void testHeartbeat() { heartbeat(); }
-    public String statusText() { return "Professor Carvalho Gateway\nEstado: " + status + "\nServidor: " + config().serverId + "\nJogadores vinculados em cache: " + linked() + "\nEventos pendentes: " + pending() + "\nEventos em dead-letter: " + deadLetter() + "\nVersão do protocolo: 1"; }
+    public void tick(MinecraftServer currentServer) { if (hud != null) hud.tick(currentServer, hudProfiles, profiles); }
+    public void hudPreference(ServerPlayer player, HudPreference preference) {
+        if (hud == null) return;
+        hud.setPreference(player, preference);
+        try { profileExecutor.execute(hud::savePreferences); } catch (RuntimeException ignored) { }
+        player.sendSystemMessage(Component.literal("Radar do Professor: " + preference.name()));
+    }
+    public String hudStatusText() {
+        if (hud == null) return "Professor HUD: inicializando";
+        return "Professor HUD\nAtivo: " + config().hud.enabled + "\nSessões: " + hud.sessions()
+                + "\nPreferências persistidas: " + hud.preferenceCount()
+                + "\nPreferências AUTO/COMPACT/EVENTS_ONLY/OFF: " + hud.preferenceCount(HudPreference.AUTO) + "/"
+                + hud.preferenceCount(HudPreference.COMPACT) + "/" + hud.preferenceCount(HudPreference.EVENTS_ONLY) + "/"
+                + hud.preferenceCount(HudPreference.OFF)
+                + "\nModos renderizados NORMAL/RESEARCH/RARE/RAID/ANNOUNCEMENT: "
+                + hud.modeCount(HudMode.NORMAL) + "/" + hud.modeCount(HudMode.RESEARCH) + "/"
+                + hud.modeCount(HudMode.RARE_SPAWN) + "/" + hud.modeCount(HudMode.RAID) + "/"
+                + hud.modeCount(HudMode.ANNOUNCEMENT)
+                + "\nRender total NORMAL/RESEARCH/RARE/RAID/ANNOUNCEMENT: "
+                + hud.modeRenders(HudMode.NORMAL) + "/" + hud.modeRenders(HudMode.RESEARCH) + "/"
+                + hud.modeRenders(HudMode.RARE_SPAWN) + "/" + hud.modeRenders(HudMode.RAID) + "/"
+                + hud.modeRenders(HudMode.ANNOUNCEMENT)
+                + "\nState changes NORMAL/RESEARCH/RARE/RAID/ANNOUNCEMENT: "
+                + hud.modeStateChanges(HudMode.NORMAL) + "/" + hud.modeStateChanges(HudMode.RESEARCH) + "/"
+                + hud.modeStateChanges(HudMode.RARE_SPAWN) + "/" + hud.modeStateChanges(HudMode.RAID) + "/"
+                + hud.modeStateChanges(HudMode.ANNOUNCEMENT)
+                + "\nProfile cache entries: " + hudProfiles.size()
+                + "\nLast profile sync: " + lastHudProfileSyncText()
+                + "\nRare provider: " + (hud.rareAvailable() ? "disponível" : "indisponível")
+                + "\nRare alerts: " + hud.rareCount()
+                + "\nRaid provider: " + (hud.raidAvailable() ? "disponível" : "indisponível")
+                + "\nCache hits/misses: " + hudProfileCacheHits.get() + "/" + hudProfileCacheMisses.get()
+                + "\nScoreboard conflict: " + hud.scoreboardConflict()
+                + "\nRenderizações: " + hud.renders() + "\nFalhas: " + hud.renderFailures();
+    }
+    private String lastHudProfileSyncText() {
+        long latest = hudProfileFetched.values().stream().mapToLong(Long::longValue).max().orElse(0);
+        return latest == 0 ? "never" : ((System.currentTimeMillis() - latest) / 1000) + "s ago";
+    }
+    public String statusText() { return "Professor Carvalho Gateway\nEstado: " + status + "\nServidor: " + config().serverId + "\nJogadores vinculados em cache: " + linked() + "\nEventos pendentes: " + pending() + "\nEventos em dead-letter: " + deadLetter() + "\nVersão do protocolo: 1\n\n" + hudStatusText(); }
     public void profile(ServerPlayer player) {
         JsonObject profile = profiles.get(player.getUUID());
         if (profile == null) { player.sendSystemMessage(Component.literal("Ainda não há uma ficha local. Use /professor sincronizar.")); return; }
@@ -208,6 +279,7 @@ public final class GatewayRuntime {
         try {
             GatewayConfigLoader.LoadedConfig refreshed = configLoader.load();
             loaded = refreshed;
+            if (hud != null) hud.reload(refreshed.config().hud);
             if (!refreshed.valid()) {
                 client = null;
                 if (processor != null) processor.updateClient(null);
@@ -223,6 +295,7 @@ public final class GatewayRuntime {
     }
 
     public void shutdown() {
+        if (hud != null) hud.savePreferences();
         try { if (loaded != null && client != null) profileExecutor.execute(() -> sendEvent(GatewayEvent.create("gateway.stopping", config().serverId, new JsonObject()), "CRITICAL")); } catch (Exception ignored) { }
         scheduler.shutdown(); httpExecutor.shutdown(); profileExecutor.shutdown(); spoolExecutor.shutdown();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(config().shutdownFlushTimeoutSeconds);
@@ -247,6 +320,38 @@ public final class GatewayRuntime {
         if (currentSpool == null || !config().spool.enabled) return;
         try { spoolExecutor.execute(() -> { try { currentSpool.enqueue(event, priority); } catch (Exception exception) { BigBangIdProfessorGatewayMod.LOGGER.warn("Não foi possível armazenar evento {}.", event.eventType()); } }); }
         catch (RuntimeException ignored) { }
+    }
+    private void refreshHudProfile(UUID playerUuid, boolean force) {
+        GatewayClient currentClient = client;
+        LinkedPlayerCache currentCache = cache;
+        if (hud == null || !config().hud.enabled || currentClient == null || currentCache == null
+                || !currentCache.contains(playerUuid)) return;
+        long now = System.currentTimeMillis();
+        long ttl = Math.max(1, config().hud.profileCacheSeconds) * 1000L;
+        Long fetched = hudProfileFetched.get(playerUuid);
+        Long lastAttempt = hudProfileLastAttempt.get(playerUuid);
+        if (!force && ((fetched != null && now - fetched < ttl)
+                || (lastAttempt != null && now - lastAttempt < ttl))) {
+            if (fetched != null) hudProfileCacheHits.incrementAndGet();
+            return;
+        }
+        if (!hudProfileInFlight.add(playerUuid)) return;
+        hudProfileLastAttempt.put(playerUuid, now);
+        hudProfileCacheMisses.incrementAndGet();
+        currentClient.hudProfile(playerUuid).whenComplete((response, error) -> {
+            hudProfileInFlight.remove(playerUuid);
+            if (error != null || response == null || response.statusCode() / 100 != 2) return;
+            try {
+                JsonObject body = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
+                if (body.has("profile") && body.get("profile").isJsonObject()) {
+                    hudProfiles.put(playerUuid, HudProfile.fromJson(body.getAsJsonObject("profile")));
+                    hudProfileFetched.put(playerUuid, System.currentTimeMillis());
+                } else if ("IDENTITY_NOT_LINKED".equals(body.has("code") ? body.get("code").getAsString() : "")) {
+                    hudProfiles.remove(playerUuid);
+                    hudProfileFetched.remove(playerUuid);
+                }
+            } catch (RuntimeException ignored) { }
+        });
     }
     private void handlePermanentResponse(com.pedrodalben.bigbangid.professorcarvalho.spool.SpoolEntry entry, com.pedrodalben.bigbangid.professorcarvalho.gateway.GatewayResponse response) {
         if (!"IDENTITY_NOT_LINKED".equals(response.code()) || cache == null) return;

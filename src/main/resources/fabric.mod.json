@@ -18,6 +18,8 @@
   },
   "suggests": {
     "bigbangessentials": "*",
-    "cobblemon": "*"
+    "cobblemon": "*",
+    "cobblemon_spawn_alerts": "*",
+    "cobblemonraiddens": "*"
   }
 }

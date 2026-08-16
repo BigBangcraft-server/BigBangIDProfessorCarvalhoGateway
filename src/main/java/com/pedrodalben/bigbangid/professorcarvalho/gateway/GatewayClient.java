@@ -56,4 +56,11 @@ public final class GatewayClient {
         json.addProperty("requestedAt", java.time.Instant.now().toString());
         return post("/v1/gateway/identity/link", json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
+
+    public CompletableFuture<GatewayResponse> hudProfile(UUID minecraftUuid) {
+        var json = new com.google.gson.JsonObject();
+        json.addProperty("minecraftUuid", minecraftUuid.toString());
+        json.addProperty("serverId", config.serverId);
+        return post("/v1/gateway/hud/profile", json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
 }
