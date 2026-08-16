@@ -27,6 +27,7 @@ public final class GatewayConfigLoader {
         if (Files.exists(configPath)) config = GSON.fromJson(Files.readString(configPath), GatewayConfig.class);
         else config = new GatewayConfig();
         if (config == null) config = new GatewayConfig();
+        if (config.hud == null) config.hud = new GatewayConfig.Hud();
         write(config);
         String secret = SecretProvider.resolve(config, root);
         return new LoadedConfig(config, secret, config.validate(secret), root);
