@@ -75,11 +75,13 @@ public final class RaidDensBridge {
 
     private void end(Object event) {
         Object boss = invoke(event, "raidBoss");
+        if (boss == null) boss = invoke(event, "getRaidBoss");
         UUID id = id(boss);
         if (id == null) return;
         boolean win = Boolean.TRUE.equals(invoke(event, "isWin"));
+        Integer hpPct = extractHpPercent(event, boss);
         raids.computeIfPresent(id, (key, value) -> new RaidAlert(value.id(), value.species(), value.tier(), win ? "WON" : "LOSS",
-                value.participants(), value.world(), value.startedAt(), System.currentTimeMillis() + resultDisplayMillis));
+                value.participants(), value.world(), value.startedAt(), System.currentTimeMillis() + resultDisplayMillis, hpPct));
         objectIds.remove(boss);
         bossIds.remove(bossKey(boss), id);
     }
@@ -103,6 +105,19 @@ public final class RaidDensBridge {
         return new RaidAlert(id, species(boss), string(invoke(invoke(boss, "getTier"), "toString"), ""), status,
                 participants, world, Instant.now(), expires);
     }
+    private static Integer extractHpPercent(Object event, Object boss) {
+        Object pct = invoke(event, "getHealthPercent");
+        if (pct == null) pct = invoke(boss, "getHealthPercent");
+        if (pct == null) pct = invoke(boss, "getHpPercent");
+        if (pct instanceof Number num) return (int) Math.round(num.doubleValue());
+        Object hp = invoke(boss, "getHp");
+        Object maxHp = invoke(boss, "getMaxHp");
+        if (hp instanceof Number h && maxHp instanceof Number m && m.doubleValue() > 0) {
+            return (int) Math.round((h.doubleValue() / m.doubleValue()) * 100.0);
+        }
+        return null;
+    }
+
     private static String species(Object boss) {
         Object species = invoke(boss, "getDisplaySpecies");
         return string(invoke(species, "getName"), string(invoke(boss, "getDisplaySpeciesIdentifier"), "Raid"));

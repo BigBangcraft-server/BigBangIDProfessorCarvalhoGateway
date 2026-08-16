@@ -4,12 +4,19 @@ import com.pedrodalben.bigbangid.professorcarvalho.lifecycle.GatewayRuntime;
 import com.pedrodalben.bigbangid.professorcarvalho.professor.hud.HudPreference;
 import com.pedrodalben.bigbangid.professorcarvalho.professor.hud.HudProfile;
 import com.pedrodalben.bigbangid.professorcarvalho.professor.hud.PlayerAlertPreferences;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 public final class ProfessorMenu {
 
@@ -23,44 +30,44 @@ public final class ProfessorMenu {
         HudProfile profile = runtime.hudProfile(player.getUUID());
 
         // Decorate background with glass panes
-        net.minecraft.world.item.ItemStack filler = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.GRAY_STAINED_GLASS_PANE);
-        filler.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, Component.literal(" "));
+        ItemStack filler = new ItemStack(Items.GRAY_STAINED_GLASS_PANE);
+        filler.set(DataComponents.CUSTOM_NAME, Component.literal(" "));
         for (int i = 0; i < 27; i++) {
             container.setItem(i, filler.copy());
         }
 
         // Slot 10: 📡 Radar & Filtros
-        net.minecraft.world.item.ItemStack radar = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.COMPASS);
-        radar.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, Component.literal("§2§l📡 RADAR DO PROFESSOR"));
+        ItemStack radar = new ItemStack(Items.COMPASS);
+        radar.set(DataComponents.CUSTOM_NAME, Component.literal("§2§l📡 RADAR DO PROFESSOR"));
         container.setItem(10, radar);
 
         // Slot 12: 🔬 Pesquisas
-        net.minecraft.world.item.ItemStack research = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.WRITABLE_BOOK);
-        research.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, Component.literal("§a§l🔬 PESQUISAS DIÁRIAS"));
+        ItemStack research = new ItemStack(Items.WRITABLE_BOOK);
+        research.set(DataComponents.CUSTOM_NAME, Component.literal("§a§l🔬 PESQUISAS DIÁRIAS"));
         container.setItem(12, research);
 
         // Slot 14: 🏆 Conquistas
-        net.minecraft.world.item.ItemStack achievements = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.GOLD_INGOT);
-        achievements.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, Component.literal("§e§l🏆 CONQUISTAS"));
+        ItemStack achievements = new ItemStack(Items.GOLD_INGOT);
+        achievements.set(DataComponents.CUSTOM_NAME, Component.literal("§e§l🏆 CONQUISTAS"));
         container.setItem(14, achievements);
 
         // Slot 16: 📖 Jornada
-        net.minecraft.world.item.ItemStack journey = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.BOOK);
-        journey.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, Component.literal("§b§l📖 JORNADA DE TREINADOR"));
+        ItemStack journey = new ItemStack(Items.BOOK);
+        journey.set(DataComponents.CUSTOM_NAME, Component.literal("§b§l📖 JORNADA DE TREINADOR"));
         container.setItem(16, journey);
 
         // Slot 20: ⚔ Raids
-        net.minecraft.world.item.ItemStack raids = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_SWORD);
-        raids.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, Component.literal("§c§l⚔ RAIDS LENDÁRIAS"));
+        ItemStack raids = new ItemStack(Items.DIAMOND_SWORD);
+        raids.set(DataComponents.CUSTOM_NAME, Component.literal("§c§l⚔ RAIDS LENDÁRIAS"));
         container.setItem(20, raids);
 
         // Slot 22: ⚙ Configurações de HUD
-        net.minecraft.world.item.ItemStack config = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.REDSTONE_TORCH);
-        config.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, Component.literal("§6§l⚙ CONFIGURAÇÕES DE HUD (§e" + currentPref + "§6)"));
+        ItemStack config = new ItemStack(Items.REDSTONE_TORCH);
+        config.set(DataComponents.CUSTOM_NAME, Component.literal("§6§l⚙ CONFIGURAÇÕES DE HUD (§e" + currentPref + "§6)"));
         container.setItem(22, config);
 
         player.openMenu(new SimpleMenuProvider(
-                (containerId, playerInventory, p) -> ChestMenu.threeRows(containerId, playerInventory, container),
+                (containerId, playerInventory, p) -> new ProfessorChestMenu(containerId, playerInventory, container, runtime),
                 Component.literal("§2§lPROFESSOR CARVALHO")
         ));
     }
@@ -103,9 +110,38 @@ public final class ProfessorMenu {
                     default -> HudPreference.AUTO;
                 };
                 runtime.hudPreference(player, next);
+                open(player, runtime); // Re-open menu to refresh title & state
                 return true;
             }
         }
         return false;
+    }
+
+    public static class ProfessorChestMenu extends ChestMenu {
+        private final GatewayRuntime runtime;
+
+        public ProfessorChestMenu(int containerId, Inventory playerInventory, Container container, GatewayRuntime runtime) {
+            super(MenuType.GENERIC_9x3, containerId, playerInventory, container, 3);
+            this.runtime = runtime;
+        }
+
+        @Override
+        public ItemStack quickMoveStack(Player player, int index) {
+            return ItemStack.EMPTY;
+        }
+
+        @Override
+        public void clicked(int slotId, int button, ClickType clickType, Player player) {
+            if (slotId >= 0 && slotId < 27) {
+                if (player instanceof ServerPlayer serverPlayer) {
+                    handleSlotClick(serverPlayer, slotId, runtime);
+                }
+                return;
+            }
+            if (slotId >= 27) {
+                return;
+            }
+            super.clicked(slotId, button, clickType, player);
+        }
     }
 }
