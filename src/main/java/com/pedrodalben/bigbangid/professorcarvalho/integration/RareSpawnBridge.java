@@ -74,7 +74,7 @@ public final class RareSpawnBridge {
                 result.add(new RareSpawnAlert(id, string(invoke(context, "displayName"), string(invoke(context, "species"), "Pokémon")),
                         status, bool(invoke(context, "shiny")), bool(invoke(context, "legendary")), bool(invoke(context, "mythical")),
                         location.world, location.biome, location.regionSignal, asInstant(invoke(context, "spawnedAt")),
-                        string(invoke(entry, "getCapturedByName"), ""), resultExpiresAt));
+                        string(invoke(entry, "getCapturedByName"), ""), resultExpiresAt, location.x, location.y, location.z));
             }
             terminalExpiry.keySet().removeIf(id -> !seenIds.contains(id));
             return result;
@@ -91,10 +91,21 @@ public final class RareSpawnBridge {
             Object config = manager.getClass().getMethod("getLifecycleConfig").invoke(manager);
             Class<?> resolver = Class.forName("io.github.stainlessstasis.cobblemon_spawn_alerts.lifecycle.LocationResolver");
             Object data = resolver.getMethod("resolve", context.getClass(), config.getClass()).invoke(null, context, config);
+            Double x = null, y = null, z = null;
+            Object coords = invoke(data, "coordinates");
+            if (coords != null) {
+                x = asDouble(invoke(coords, "x"));
+                y = asDouble(invoke(coords, "y"));
+                z = asDouble(invoke(coords, "z"));
+            } else if (context != null) {
+                x = asDouble(invoke(context, "x"));
+                y = asDouble(invoke(context, "y"));
+                z = asDouble(invoke(context, "z"));
+            }
             return new Location(string(invoke(data, "worldDisplayName"), ""),
-                    string(invoke(data, "biomeKey"), ""), invoke(data, "coordinates") != null);
+                    string(invoke(data, "biomeKey"), ""), invoke(data, "coordinates") != null, x, y, z);
         } catch (Throwable ignored) {
-            return new Location("", "", false);
+            return new Location("", "", false, null, null, null);
         }
     }
 
@@ -107,8 +118,9 @@ public final class RareSpawnBridge {
     }
     private static UUID asUuid(Object value) { try { return value instanceof UUID uuid ? uuid : UUID.fromString(String.valueOf(value)); } catch (Exception ignored) { return null; } }
     private static Instant asInstant(Object value) { try { return value instanceof Instant instant ? instant : Instant.parse(String.valueOf(value)); } catch (Exception ignored) { return null; } }
+    private static Double asDouble(Object value) { if (value instanceof Number num) return num.doubleValue(); try { return Double.parseDouble(String.valueOf(value)); } catch (Exception ignored) { return null; } }
     private static boolean bool(Object value) { return value instanceof Boolean b && b; }
     private static String string(Object value, String fallback) { return value == null || String.valueOf(value).isBlank() ? fallback : String.valueOf(value); }
     private void warn(String message, Throwable error) { if (!warned) { warned = true; BigBangIdProfessorGatewayMod.LOGGER.warn("{}: {}", message, error.getMessage()); } }
-    private record Location(String world, String biome, boolean regionSignal) {}
+    private record Location(String world, String biome, boolean regionSignal, Double x, Double y, Double z) {}
 }
