@@ -26,9 +26,29 @@ public final class BigBangIdProfessorGatewayMod implements DedicatedServerModIni
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> RUNTIME.playerLeave(handler.player));
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
             dispatcher.register(Commands.literal("professor")
+                .executes(context -> { com.pedrodalben.bigbangid.professorcarvalho.professor.gui.ProfessorMenu.open(context.getSource().getPlayerOrException(), RUNTIME); return 1; })
+                .then(Commands.literal("gui").executes(context -> { com.pedrodalben.bigbangid.professorcarvalho.professor.gui.ProfessorMenu.open(context.getSource().getPlayerOrException(), RUNTIME); return 1; }))
                 .then(Commands.literal("vincular").then(com.mojang.brigadier.builder.RequiredArgumentBuilder.<net.minecraft.commands.CommandSourceStack, String>argument("codigo", StringArgumentType.word()).executes(context -> { RUNTIME.link(context.getSource().getPlayerOrException(), StringArgumentType.getString(context, "codigo")); return 1; })))
                 .then(Commands.literal("sincronizar").executes(context -> { RUNTIME.syncProfile(context.getSource().getPlayerOrException()); return 1; }))
                 .then(Commands.literal("perfil").executes(context -> { RUNTIME.profile(context.getSource().getPlayerOrException()); return 1; }))
+                .then(Commands.literal("radar")
+                    .then(Commands.literal("filtro").then(com.mojang.brigadier.builder.RequiredArgumentBuilder.<net.minecraft.commands.CommandSourceStack, String>argument("categoria", StringArgumentType.word()).executes(context -> {
+                        var player = context.getSource().getPlayerOrException();
+                        String cat = StringArgumentType.getString(context, "categoria");
+                        var prefs = RUNTIME.hudService().alertPreferences(player).toggleCategory(cat);
+                        RUNTIME.hudService().setAlertPreferences(player, prefs);
+                        context.getSource().sendSuccess(() -> Component.literal("§a[Radar] Filtro '" + cat + "' atualizado!"), false);
+                        return 1;
+                    }))))
+                .then(Commands.literal("watchlist")
+                    .then(com.mojang.brigadier.builder.RequiredArgumentBuilder.<net.minecraft.commands.CommandSourceStack, String>argument("especie", StringArgumentType.word()).executes(context -> {
+                        var player = context.getSource().getPlayerOrException();
+                        String species = StringArgumentType.getString(context, "especie");
+                        var prefs = RUNTIME.hudService().alertPreferences(player).toggleWatchlist(species);
+                        RUNTIME.hudService().setAlertPreferences(player, prefs);
+                        context.getSource().sendSuccess(() -> Component.literal("§a[Radar] Watchlist para '" + species + "' atualizada!"), false);
+                        return 1;
+                    })))
                 .then(Commands.literal("hud")
                     .then(Commands.literal("auto").executes(context -> { RUNTIME.hudPreference(context.getSource().getPlayerOrException(), com.pedrodalben.bigbangid.professorcarvalho.professor.hud.HudPreference.AUTO); return 1; }))
                     .then(Commands.literal("compacto").executes(context -> { RUNTIME.hudPreference(context.getSource().getPlayerOrException(), com.pedrodalben.bigbangid.professorcarvalho.professor.hud.HudPreference.COMPACT); return 1; }))
@@ -36,7 +56,7 @@ public final class BigBangIdProfessorGatewayMod implements DedicatedServerModIni
                     .then(Commands.literal("desligar").executes(context -> { RUNTIME.hudPreference(context.getSource().getPlayerOrException(), com.pedrodalben.bigbangid.professorcarvalho.professor.hud.HudPreference.OFF); return 1; }))
                     .then(Commands.literal("status").executes(context -> { context.getSource().sendSuccess(() -> Component.literal(RUNTIME.hudStatusText()), false); return 1; })))
                 .then(Commands.literal("status").executes(context -> { context.getSource().sendSuccess(() -> Component.literal(RUNTIME.statusText()), false); return 1; }))
-                .then(Commands.literal("ajuda").executes(context -> { context.getSource().sendSuccess(() -> Component.literal("Professor Carvalho: /professor vincular <codigo>, /professor sincronizar, /professor perfil, /professor hud <auto|compacto|eventos|desligar|status>, /professor status"), false); return 1; })));
+                .then(Commands.literal("ajuda").executes(context -> { context.getSource().sendSuccess(() -> Component.literal("Professor Carvalho: /professor (abre GUI), /professor vincular <codigo>, /professor sincronizar, /professor perfil, /professor radar filtro <categoria>, /professor watchlist <especie>, /professor hud <auto|compacto|eventos|desligar|status>"), false); return 1; })));
             dispatcher.register(Commands.literal("bigbangid").redirect(dispatcher.getRoot().getChild("professor")));
             dispatcher.register(Commands.literal("pcgateway").requires(source -> source.hasPermission(3))
                 .then(Commands.literal("status").executes(context -> { context.getSource().sendSuccess(() -> Component.literal(RUNTIME.statusText()), false); return 1; }))

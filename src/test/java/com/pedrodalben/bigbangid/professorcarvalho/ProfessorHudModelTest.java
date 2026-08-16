@@ -161,7 +161,7 @@ class ProfessorHudModelTest {
         }
         var raidProvider = new com.pedrodalben.bigbangid.professorcarvalho.professor.hud.RaidHudProvider();
         assertTrue(raidProvider.state(new RaidAlert(UUID.randomUUID(), "Rayquaza", "SIX_STAR", "IN_BATTLE", 2,
-                "Mundo", Instant.now(), 0), 1).lines().stream().anyMatch(line -> line.contains("Lutando")));
+                "Mundo", Instant.now(), 0), 1).lines().stream().anyMatch(line -> line.contains("Batalhando")));
         assertTrue(raidProvider.state(new RaidAlert(UUID.randomUUID(), "Rayquaza", "SIX_STAR", "WON", 2,
                 "Mundo", Instant.now(), System.currentTimeMillis() + 8_000), 1).lines().stream().anyMatch(line -> line.contains("Vitória")));
         assertTrue(raidProvider.state(new RaidAlert(UUID.randomUUID(), "Rayquaza", "SIX_STAR", "LOSS", 2,

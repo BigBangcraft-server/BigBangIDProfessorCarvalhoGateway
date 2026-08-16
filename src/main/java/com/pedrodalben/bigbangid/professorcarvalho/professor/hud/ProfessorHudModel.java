@@ -16,6 +16,7 @@ public final class ProfessorHudModel {
     private final NormalHudProvider normal = new NormalHudProvider();
     private final RareSpawnHudProvider rareProvider = new RareSpawnHudProvider();
     private final RaidHudProvider raidProvider = new RaidHudProvider();
+    private final ProfessorContextEngine contextEngine = new ProfessorContextEngine();
     private volatile String announcement = "";
     private volatile long announcementExpiresAt;
     private volatile EventSelection cachedEvents;
@@ -52,28 +53,33 @@ public final class ProfessorHudModel {
     }
 
     public ProfessorHudState state(HudProfile profile, HudPreference preference, long now, long resultMillis) {
-        return state(profile, preference, now, resultMillis, true, true, true);
+        return state(profile, preference, PlayerAlertPreferences.defaults(), null, now, resultMillis, true, true, true);
     }
 
     public ProfessorHudState state(HudProfile profile, HudPreference preference, long now, long resultMillis,
                                    boolean showResearch, boolean showPokedex, boolean showAchievements) {
+        return state(profile, preference, PlayerAlertPreferences.defaults(), null, now, resultMillis, showResearch, showPokedex, showAchievements);
+    }
+
+    public ProfessorHudState state(HudProfile profile, HudPreference preference, PlayerAlertPreferences alertPrefs,
+                                   MilestoneAlert milestone, long now, long resultMillis,
+                                   boolean showResearch, boolean showPokedex, boolean showAchievements) {
         if (preference == HudPreference.OFF) return ProfessorHudState.empty(revisions.get());
         EventSelection events = events(now);
-        RaidAlert raid = events.raid();
-        if (raid != null) return raidProvider.state(raid, revisions.get());
-        RareSpawnAlert alert = events.rare();
-        if (alert != null) return rareProvider.state(alert, events.otherRare(), now, resultMillis, revisions.get());
-        if (events.announcement() != null)
-            return new ProfessorHudState(HudMode.ANNOUNCEMENT, 60, "PROF. CARVALHO",
-                    java.util.List.of(events.announcement()), events.announcementExpiresAt(), revisions.get(), "announcement");
-        if (preference == HudPreference.EVENTS_ONLY) return ProfessorHudState.empty(revisions.get());
-        boolean research = preference == HudPreference.AUTO && showResearch;
-        return normal.state(profile, research, preference == HudPreference.COMPACT, showPokedex, showAchievements, revisions.get());
+
+        return contextEngine.evaluate(profile, preference, alertPrefs, events.raid(), events.rare(),
+                events.otherRare(), events.announcement(), events.announcementExpiresAt(), milestone, now, resultMillis, revisions.get(), showResearch,
+                showPokedex, showAchievements, raidProvider, rareProvider, normal);
     }
 
     public int rareCount() { return rare.size(); }
     public int raidCount() { return raids.size(); }
     public long revision() { return revisions.get(); }
+
+    public RareSpawnAlert activeRare(long now) {
+        EventSelection events = events(now);
+        return events != null ? events.rare() : null;
+    }
 
     public void announce(String message, long expiresAtMillis) {
         if (message == null || message.isBlank()) return;
@@ -90,7 +96,7 @@ public final class ProfessorHudModel {
         long expiry = rareFallbackResultExpiry.computeIfAbsent(alert.id(), ignored -> now + Math.max(1, resultMillis));
         return new RareSpawnAlert(alert.id(), alert.species(), alert.status(), alert.shiny(), alert.legendary(),
                 alert.mythical(), alert.world(), alert.biome(), alert.regionSignal(), alert.spawnedAt(),
-                alert.capturedBy(), expiry);
+                alert.capturedBy(), expiry, alert.posX(), alert.posY(), alert.posZ());
     }
 
     private RaidAlert withFallbackExpiry(RaidAlert alert, long now, long resultMillis) {
@@ -100,7 +106,7 @@ public final class ProfessorHudModel {
         }
         long expiry = raidFallbackResultExpiry.computeIfAbsent(alert.id(), ignored -> now + Math.max(1, resultMillis));
         return new RaidAlert(alert.id(), alert.species(), alert.tier(), alert.status(), alert.participants(),
-                alert.world(), alert.startedAt(), expiry);
+                alert.world(), alert.startedAt(), expiry, alert.hpPercent());
     }
 
     private static boolean isResult(String status) { return "WON".equals(status) || "LOSS".equals(status); }

@@ -219,6 +219,8 @@ public final class GatewayRuntime {
     public void retry() { if (processor != null) scheduler.execute(processor::process); }
     public void testHeartbeat() { heartbeat(); }
     public void tick(MinecraftServer currentServer) { if (hud != null) hud.tick(currentServer, hudProfiles, profiles); }
+    public ProfessorHudService hudService() { return hud; }
+    public HudProfile hudProfile(UUID playerUuid) { return hudProfiles.getOrDefault(playerUuid, HudProfile.unavailable()); }
     public void hudPreference(ServerPlayer player, HudPreference preference) {
         if (hud == null) return;
         hud.setPreference(player, preference);

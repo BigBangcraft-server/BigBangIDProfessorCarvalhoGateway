@@ -1,5 +1,7 @@
 package com.pedrodalben.bigbangid.professorcarvalho.professor.hud;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.pedrodalben.bigbangid.professorcarvalho.BigBangIdProfessorGatewayMod;
 import com.pedrodalben.bigbangid.professorcarvalho.config.GatewayConfig;
@@ -11,20 +13,28 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.scores.DisplaySlot;
 
 import java.io.IOException;
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class ProfessorHudService {
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private final ProfessorHudModel model = new ProfessorHudModel();
     private final ProfessorHudRenderer renderer = new ProfessorHudRenderer();
     private final RareSpawnBridge rareBridge = new RareSpawnBridge();
     private final RaidDensBridge raidBridge = new RaidDensBridge();
+    private final ProximityActionbarService actionbarService = new ProximityActionbarService();
     private final ProfessorHudPreferences preferences;
+    private final Map<UUID, PlayerAlertPreferences> alertPreferences = new ConcurrentHashMap<>();
+    private final Map<UUID, MilestoneAlert> lastMilestones = new ConcurrentHashMap<>();
     private final Map<UUID, String> lastRareStatus = new HashMap<>();
     private final Map<UUID, String> lastRaidStatus = new HashMap<>();
     private final Map<UUID, HudMode> lastModes = new HashMap<>();
@@ -34,6 +44,7 @@ public final class ProfessorHudService {
     private final EnumMap<HudMode, Integer> modeCounts = new EnumMap<>(HudMode.class);
     private final EnumMap<HudMode, Long> renderCounts = new EnumMap<>(HudMode.class);
     private final EnumMap<HudMode, Long> stateChangeCounts = new EnumMap<>(HudMode.class);
+    private final Path alertPrefsFile;
     private volatile GatewayConfig.Hud config;
     private final int localPokedexTotal;
     private volatile long lastTick;
@@ -49,8 +60,10 @@ public final class ProfessorHudService {
         this.config = config;
         this.wasEnabled = config.enabled;
         this.localPokedexTotal = Math.max(0, localPokedexTotal);
+        this.alertPrefsFile = root.resolve("radar_alert_preferences.json");
         HudPreference configured = HudPreference.parse(config.defaultMode);
         this.preferences = new ProfessorHudPreferences(root, configured == null ? HudPreference.AUTO : configured);
+        loadAlertPreferences();
     }
 
     public void initialize() {
@@ -78,6 +91,9 @@ public final class ProfessorHudService {
         model.replaceRare(rare, now, resultMillis);
         model.replaceRaids(raids, now, resultMillis);
         announce(server, rare, raids, now);
+
+        RareSpawnAlert activeRare = model.activeRare(now);
+
         boolean conflict = server.getScoreboard().getDisplayObjective(DisplaySlot.SIDEBAR) != null;
         scoreboardConflict = conflict;
         if (conflict && !conflictLogged) {
@@ -94,9 +110,21 @@ public final class ProfessorHudService {
                 HudProfile profile = profiles.getOrDefault(player.getUUID(), HudProfile.unavailable());
                 if (local != null) profile = profile.withLocalCobblemon(local);
                 profile = profile.withPokedexTotal(localPokedexTotal);
-                ProfessorHudState state = model.state(profile, preferences.get(player.getUUID()), now,
-                        Math.max(1, current.resultDisplaySeconds) * 1000L, current.showResearch,
+
+                // Proximity Actionbar Tick
+                if (activeRare != null) {
+                    actionbarService.tick(player, activeRare);
+                }
+
+                // Check live milestones
+                MilestoneAlert milestone = checkMilestones(player.getUUID(), profile, now);
+
+                PlayerAlertPreferences playerAlertPrefs = alertPreferences(player);
+
+                ProfessorHudState state = model.state(profile, preferences.get(player.getUUID()), playerAlertPrefs,
+                        milestone, now, Math.max(1, current.resultDisplaySeconds) * 1000L, current.showResearch,
                         current.showPokedex, current.showAchievements);
+
                 HudMode previousMode = lastModes.put(player.getUUID(), state.mode());
                 if (previousMode != null && previousMode != state.mode()) {
                     stateChanges.incrementAndGet();
@@ -114,6 +142,26 @@ public final class ProfessorHudService {
         }
     }
 
+    private MilestoneAlert checkMilestones(UUID playerUuid, HudProfile profile, long now) {
+        if (profile == null || !profile.available()) return null;
+        MilestoneAlert current = null;
+        if (profile.captures() >= 1000) {
+            current = MilestoneAlert.create("1.000 CAPTURAS!", "Marca lendária de capturas no BigMonCraft!", "capturas", now);
+        } else if (profile.captures() >= 500) {
+            current = MilestoneAlert.create("500 CAPTURAS!", "Excelente progresso na jornada!", "capturas", now);
+        } else if (profile.captures() >= 100) {
+            current = MilestoneAlert.create("100 CAPTURAS!", "Primeira centena de Pokémon capturados!", "capturas", now);
+        }
+        if (current != null) {
+            MilestoneAlert previous = lastMilestones.get(playerUuid);
+            if (previous == null || !previous.id().equals(current.id())) {
+                lastMilestones.put(playerUuid, current);
+                return current;
+            }
+        }
+        return null;
+    }
+
     public void playerJoin(ServerPlayer player) {
         preferences.get(player.getUUID());
         renderer.forget(player);
@@ -124,6 +172,7 @@ public final class ProfessorHudService {
             renderer.remove(player, conflict);
         }
     }
+
     public void playerLeave(ServerPlayer player) {
         boolean conflict = player.server.getScoreboard().getDisplayObjective(DisplaySlot.SIDEBAR) != null;
         renderer.remove(player, conflict);
@@ -135,9 +184,57 @@ public final class ProfessorHudService {
         lastTick = 0;
     }
 
+    public PlayerAlertPreferences alertPreferences(ServerPlayer player) {
+        return alertPreferences.getOrDefault(player.getUUID(), PlayerAlertPreferences.defaults());
+    }
+
+    public void setAlertPreferences(ServerPlayer player, PlayerAlertPreferences prefs) {
+        if (player == null || prefs == null) return;
+        alertPreferences.put(player.getUUID(), prefs);
+        lastTick = 0;
+        saveAlertPreferences();
+    }
+
     public void savePreferences() {
-        try { preferences.save(); } catch (IOException error) {
+        try {
+            preferences.save();
+            saveAlertPreferences();
+        } catch (IOException error) {
             BigBangIdProfessorGatewayMod.LOGGER.warn("Não foi possível salvar a preferência do Professor HUD.");
+        }
+    }
+
+    private synchronized void loadAlertPreferences() {
+        if (!Files.exists(alertPrefsFile)) return;
+        try (Reader reader = Files.newBufferedReader(alertPrefsFile)) {
+            JsonObject json = GSON.fromJson(reader, JsonObject.class);
+            if (json != null) {
+                for (Map.Entry<String, com.google.gson.JsonElement> entry : json.entrySet()) {
+                    try {
+                        UUID uuid = UUID.fromString(entry.getKey());
+                        if (entry.getValue().isJsonObject()) {
+                            alertPreferences.put(uuid, PlayerAlertPreferences.fromJson(entry.getValue().getAsJsonObject()));
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+        } catch (Exception error) {
+            BigBangIdProfessorGatewayMod.LOGGER.warn("Não foi possível carregar radar_alert_preferences.json.");
+        }
+    }
+
+    private synchronized void saveAlertPreferences() {
+        try {
+            Files.createDirectories(alertPrefsFile.getParent());
+            JsonObject root = new JsonObject();
+            for (Map.Entry<UUID, PlayerAlertPreferences> entry : alertPreferences.entrySet()) {
+                root.add(entry.getKey().toString(), entry.getValue().toJson());
+            }
+            try (Writer writer = Files.newBufferedWriter(alertPrefsFile)) {
+                GSON.toJson(root, writer);
+            }
+        } catch (Exception error) {
+            BigBangIdProfessorGatewayMod.LOGGER.warn("Não foi possível salvar radar_alert_preferences.json.");
         }
     }
 
@@ -189,5 +286,4 @@ public final class ProfessorHudService {
         model.announce(message, now + Math.max(1, config.resultDisplaySeconds) * 1000L);
         server.getPlayerList().broadcastSystemMessage(Component.literal(message), false);
     }
-
 }
