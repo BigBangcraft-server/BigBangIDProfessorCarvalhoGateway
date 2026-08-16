@@ -6,4 +6,5 @@ import net.minecraft.server.level.ServerPlayer;
 public interface CobblemonProfileBridge {
     JsonObject collect(ServerPlayer player);
     boolean available();
+    default int pokedexTotal() { return 0; }
 }
