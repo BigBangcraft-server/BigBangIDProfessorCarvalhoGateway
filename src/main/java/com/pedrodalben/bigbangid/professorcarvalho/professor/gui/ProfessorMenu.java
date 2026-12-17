@@ -66,6 +66,7 @@ public final class ProfessorMenu {
         config.set(DataComponents.CUSTOM_NAME, Component.literal("§6§l⚙ CONFIGURAÇÕES DE HUD (§e" + currentPref + "§6)"));
         container.setItem(22, config);
 
+        if (ProfessorPhone.open(player, runtime, container)) return;
         player.openMenu(new SimpleMenuProvider(
                 (containerId, playerInventory, p) -> new ProfessorChestMenu(containerId, playerInventory, container, runtime),
                 Component.literal("§2§lPROFESSOR CARVALHO")

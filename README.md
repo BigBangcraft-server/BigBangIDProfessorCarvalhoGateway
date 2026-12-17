@@ -98,9 +98,11 @@ o scoreboard global do servidor, com linhas estáveis e atualização incrementa
 
 ### 5. GUI de navegação
 
-`/professor` (ou `/professor gui`) abre um **Chest GUI** interativo com
-atalhos para Radar & Filtros, Pesquisas, Conquistas, Jornada e Raids, além do
-ciclo de modos do HUD.
+`/professor` (ou `/professor gui`) abre os controles de Radar & Filtros,
+Pesquisas, Conquistas, Jornada e Raids, além do ciclo de modos do HUD. Com a
+API de celular do Big Minecraft Addons disponível no servidor e no cliente,
+os controles aparecem no celular. Sem ela, o menu original em inventário é
+mantido. As preferências e as ações continuam sendo administradas pelo gateway.
 
 ### 6. Diagnóstico operacional
 
@@ -168,7 +170,7 @@ endereço da API deve apontar para a rede privada WireGuard. Detalhes em
 
 | Comando | Ação |
 |---|---|
-| `/professor` ou `/professor gui` | abre o menu Chest interativo |
+| `/professor` ou `/professor gui` | abre os controles do Professor |
 | `/professor vincular <código>` | vincula a conta ao Professor Carvalho |
 | `/professor sincronizar` | atualiza a ficha de treinador |
 | `/professor perfil` | resumo local da ficha |
